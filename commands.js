@@ -245,6 +245,45 @@ function zeroKeepPlan(context, currentTool) {
   return { keep: pending && zeroTool === currentTool, swapped: pending && zeroTool !== currentTool };
 }
 
+// The controller checks a probe move as a whole before it starts. With soft
+// limits on ($20), a seek that would END below the bottom of the Z travel is
+// refused with ALARM:2 even though the tool setter sits well above that
+// point. A generous Seek Distance on a short Z axis did exactly that: start
+// at Z-28.9, seek 120, travel 137.6.
+//
+// So the seek is shortened to end inside the travel ($132), keeping the
+// homing pull-off ($27) clear. It then either touches or fails as a probe.
+// Left as configured when soft limits are off, when the host cannot report
+// the settings, when the start is outside the usual 0..-travel machine
+// space, or when there is no room left to seek at all (the controller's own
+// alarm is the right message then).
+function firmwareSetting(id) {
+  if (typeof pluginContext === 'undefined' || !pluginContext
+      || typeof pluginContext.getFirmwareSetting !== 'function') {
+    return null;
+  }
+  try {
+    const value = pluginContext.getFirmwareSetting(id);
+    return typeof value === 'number' && Number.isFinite(value) ? value : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function seekInsideTravel(seekDistance, startMachineZ) {
+  const softLimits = firmwareSetting('20');
+  const travel = firmwareSetting('132');
+  if (!softLimits || !(travel > 0)) return seekDistance;
+  if (!Number.isFinite(startMachineZ) || startMachineZ > 0.01 || startMachineZ < -travel - 0.01) {
+    return seekDistance;
+  }
+  const pullOff = firmwareSetting('27');
+  const margin = (pullOff !== null && pullOff >= 0 ? pullOff : 1) + 0.1;
+  const room = Math.floor((startMachineZ + travel - margin) * 1000) / 1000;
+  if (room >= seekDistance || room < 1) return seekDistance;
+  return room;
+}
+
 function createToolLengthSetRoutine(settings, toolOffsets = { x: 0, y: 0, z: 0 }, toolNumber, options = {}) {
   const tlsX = settings.toolSetter.x + (toolOffsets.x || 0);
   const tlsY = settings.toolSetter.y + (toolOffsets.y || 0);
@@ -275,6 +314,12 @@ function createToolLengthSetRoutine(settings, toolOffsets = { x: 0, y: 0, z: 0 }
       ? `G91 G0 Z${approachDelta.toFixed(3)}\n    G90`
       : '';
 
+  // The seek starts where the approach ends: the tool setter altitude.
+  const seekDistance = seekInsideTravel(settings.seekDistance, settings.toolSetter.z + tlsZ);
+  const seekNote = seekDistance !== settings.seekDistance
+    ? `(Seek shortened from ${settings.seekDistance} to stay inside the Z travel)\n    `
+    : '';
+
   let probeCommand = '';
   if (legacyProbe) {
     const secondSeekDistance = settings.secondSeekDistance || 1;
@@ -282,14 +327,14 @@ function createToolLengthSetRoutine(settings, toolOffsets = { x: 0, y: 0, z: 0 }
     const secondProbeDelay = settings.secondProbeDelay ?? 0.2;
    
     probeCommand = `
-    G38.2 G91 Z-${settings.seekDistance} F${settings.seekFeedrate}
+    ${seekNote}G38.2 G91 Z-${seekDistance} F${settings.seekFeedrate}
     G4 P${secondProbeDelay}
     G0 G91 Z${secondSeekDistance}
     G4 P${secondProbeDelay}
     G38.2 G91 Z-${secondSeekDistance} F${secondSeekFeedrate}`
   } else {
     probeCommand = `
-    G38.2 G91 Z-${settings.seekDistance} F${settings.seekFeedrate}
+    ${seekNote}G38.2 G91 Z-${seekDistance} F${settings.seekFeedrate}
     G4 P0.2
     G38.4 G91 Z5 F${fineProbeFeedrate}`;
   }
