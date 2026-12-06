@@ -427,7 +427,6 @@ function createToolUnload(settings, currentTool, targetTool, tools) {
     return `
       G53 G0 Z${settings.zSafe}
       G53 G0 X${settings.parking.x} Y${settings.parking.y}
-      G53 G0 Z0
       ${manualConfirmation}
       M61 Q0
     `.trim();
@@ -477,7 +476,6 @@ function createToolLoad(settings, toolNumber, hasUnload, currentTool, tools) {
   } else {
     return `
       ${moveToManualLocation}
-      G53 G0 Z0
       G4 P0
       (MSG, ${messageCode})
       M0
@@ -514,7 +512,6 @@ function buildUnloadTool(settings, currentTool, targetTool, tools) {
         (Unload Probe Tool T${PROBE_TOOL_NUMBER})
         G53 G0 Z${settings.zSafe}
         G53 G0 X${settings.parking.x} Y${settings.parking.y}
-        G53 G0 Z0
         ${promptHere}
         M61 Q0
       `.trim();
@@ -547,7 +544,6 @@ function buildLoadTool(settings, toolNumber, tlsRoutine, hasUnload, currentTool,
         (Load Probe Tool T${PROBE_TOOL_NUMBER})
         G53 G0 Z${settings.zSafe}
         G53 G0 X${settings.parking.x} Y${settings.parking.y}
-        G53 G0 Z0
         G4 P0
         (MSG, PLUGIN_MANUALTOOLCHANGE:MANUAL_LOAD_PROBE_${PROBE_TOOL_NUMBER})
         M0
