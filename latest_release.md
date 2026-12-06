@@ -1,4 +1,4 @@
 ## What's Changed
 
 ### Bug Fixes
-- **Tool setter alarm with soft limits on**: a long Seek Distance could stop the tool length measurement with ALARM:2 before it started. The seek is now shortened to stay inside the Z travel.
+- **Limit switch alarm at the tool change position**: the spindle went up to machine Z0 to wait for the tool change. On machines where Z0 is on the limit switch (classic Grbl, for example) that stopped with ALARM 1, or ALARM 2 with soft limits on. It now waits at the Z safe height set in ncSender.
