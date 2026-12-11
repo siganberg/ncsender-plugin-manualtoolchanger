@@ -99,6 +99,19 @@
       "message": "Please remove the probe tool, then click <em>\"Continue\"</em> to proceed or <em>\"Abort\"</em> to cancel.",
       "continueLabel": "Continue",
       "continueTask": "Remove the probe, then continue."
+    },
+    "SWAP_TO_PROBE_MANUAL": {
+      "title": "Tool Change",
+      "heading": "Swap the bit for the probe",
+      "message": "Please remove {fromToolNumber} and install the probe securely, then click <em>\"Continue\"</em> to proceed or <em>\"Abort\"</em> to cancel.",
+      "continueLabel": "Continue",
+      "continueTask": "Remove {fromToolNumber}, install the probe, then continue."
+    },
+    "ABORTED_$31_ABOVE_SOLO_RPM": {
+      "title": "Tool change cancelled",
+      "heading": "The tool was not changed",
+      "message": "You cancelled the tool change because the spindle's lowest speed ($31) is above the speed RapidChange Solo loads and unloads at. Lower $31 on the controller, then run the job again. Press <em>\"Abort\"</em> to stop the job: going on would cut with the wrong tool.",
+      "continueLabel": ""
     }
   }
 }

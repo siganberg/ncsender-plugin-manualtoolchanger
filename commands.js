@@ -382,7 +382,24 @@ function isManualTool(toolNumber, settings, tools) {
   return !(slot >= 1 && slot <= settings.numberOfTools);
 }
 
-function createToolUnload(settings, currentTool, targetTool, tools) {
+// A change done fully by hand: the operator takes the old tool out and puts
+// the new one in. Not when the Solo handles either tool, and not for a probe
+// with a routine of its own for that direction.
+function byHand(settings, tool, tools, leaving) {
+  if (tool === 0) return false;
+  if (tool === PROBE_TOOL_NUMBER) {
+    return !(leaving ? settings.probeUnloadGcode : settings.probeLoadGcode)?.trim();
+  }
+  return !(settings.autoSwap && !isManualTool(tool, settings, tools));
+}
+function isHandSwap(settings, currentTool, toolNumber, tools) {
+  return currentTool !== toolNumber
+    && byHand(settings, currentTool, tools, true) && byHand(settings, toolNumber, tools, false);
+}
+
+// swap: a hand swap on a host that shows the outgoing tool in the prompt. The
+// tool number then stays on the old tool until the one prompt is answered.
+function createToolUnload(settings, currentTool, targetTool, tools, swap = false) {
   const useRCS = settings.autoSwap && !isManualTool(currentTool, settings, tools);
   const messageCode = useRCS ? `PLUGIN_MANUALTOOLCHANGE:UNLOAD_MESSAGE_${currentTool}` : `PLUGIN_MANUALTOOLCHANGE:UNLOAD_MESSAGE_MANUAL_${currentTool}`;
   const needsPause = settings.pauseBeforeUnload;
@@ -428,18 +445,20 @@ function createToolUnload(settings, currentTool, targetTool, tools) {
       G53 G0 Z${settings.zSafe}
       G53 G0 X${settings.parking.x} Y${settings.parking.y}
       ${manualConfirmation}
-      M61 Q0
+      ${swap ? '' : 'M61 Q0'}
     `.trim();
   }
 }
 
-function createToolLoad(settings, toolNumber, hasUnload, currentTool, tools) {
+function createToolLoad(settings, toolNumber, hasUnload, currentTool, tools, swap = false) {
   const wasManualUnload = hasUnload && isManualTool(currentTool, settings, tools);
   // The probe's own unload prompt is skipped when a tool follows (see
   // buildUnloadTool), unless a Probe Unload routine handles it instead.
   const fromProbe = hasUnload && currentTool === PROBE_TOOL_NUMBER && !(settings.probeUnloadGcode?.trim());
   const useRCS = settings.autoSwap && !isManualTool(toolNumber, settings, tools);
-  const messageCode = fromProbe
+  const messageCode = swap
+    ? `PLUGIN_MANUALTOOLCHANGE:${fromProbe ? 'SWAP_FROM_PROBE_MANUAL' : 'SWAP_MESSAGE_MANUAL'}_${currentTool}_TO_${toolNumber}`
+    : fromProbe
     ? (useRCS ? `PLUGIN_MANUALTOOLCHANGE:LOAD_AFTER_PROBE_MESSAGE_${toolNumber}` : `PLUGIN_MANUALTOOLCHANGE:SWAP_FROM_PROBE_MANUAL_${toolNumber}`)
     : useRCS
     ? (wasManualUnload ? `PLUGIN_MANUALTOOLCHANGE:LOAD_AFTER_MANUAL_MESSAGE_${toolNumber}` : `PLUGIN_MANUALTOOLCHANGE:LOAD_MESSAGE_${toolNumber}`)
@@ -485,7 +504,7 @@ function createToolLoad(settings, toolNumber, hasUnload, currentTool, tools) {
   }
 }
 
-function buildUnloadTool(settings, currentTool, targetTool, tools) {
+function buildUnloadTool(settings, currentTool, targetTool, tools, swap = false) {
   if (currentTool === 0) {
     return '';
   }
@@ -513,18 +532,18 @@ function buildUnloadTool(settings, currentTool, targetTool, tools) {
         G53 G0 Z${settings.zSafe}
         G53 G0 X${settings.parking.x} Y${settings.parking.y}
         ${promptHere}
-        M61 Q0
+        ${swap ? '' : 'M61 Q0'}
       `.trim();
     }
   }
 
   return `
     (Unload current tool T${currentTool})
-    ${createToolUnload(settings, currentTool, targetTool, tools)}
+    ${createToolUnload(settings, currentTool, targetTool, tools, swap)}
   `.trim();
 }
 
-function buildLoadTool(settings, toolNumber, tlsRoutine, hasUnload, currentTool, tools) {
+function buildLoadTool(settings, toolNumber, tlsRoutine, hasUnload, currentTool, tools, swap = false) {
   if (toolNumber === 0) {
     return '';
   }
@@ -545,7 +564,7 @@ function buildLoadTool(settings, toolNumber, tlsRoutine, hasUnload, currentTool,
         G53 G0 Z${settings.zSafe}
         G53 G0 X${settings.parking.x} Y${settings.parking.y}
         G4 P0
-        (MSG, PLUGIN_MANUALTOOLCHANGE:MANUAL_LOAD_PROBE_${PROBE_TOOL_NUMBER})
+        (MSG, PLUGIN_MANUALTOOLCHANGE:${swap ? `SWAP_TO_PROBE_MANUAL_${currentTool}_TO_${PROBE_TOOL_NUMBER}` : `MANUAL_LOAD_PROBE_${PROBE_TOOL_NUMBER}`})
         M0
         M61 Q${PROBE_TOOL_NUMBER}
         ${tlsRoutine}
@@ -555,7 +574,7 @@ function buildLoadTool(settings, toolNumber, tlsRoutine, hasUnload, currentTool,
 
   return `
     (Load new tool T${toolNumber})
-    ${createToolLoad(settings, toolNumber, hasUnload, currentTool, tools)}
+    ${createToolLoad(settings, toolNumber, hasUnload, currentTool, tools, swap)}
     ${tlsRoutine}
   `.trim();
 }
@@ -627,8 +646,11 @@ function buildToolChangeProgram(settings, currentTool, toolNumber, toolOffsets =
     : '';
   const hasUnload = currentTool !== 0;
 
-  const unloadSection = buildUnloadTool(settings, currentTool, toolNumber, options.tools);
-  const loadSection = buildLoadTool(settings, toolNumber, tlsRoutine, hasUnload, currentTool, options.tools);
+  // Only a host that says it can show it gets the <from>_TO_<to> code; an
+  // older one could not resolve it and the M0 would hold with no prompt.
+  const swap = options.swapPrompt === true && isHandSwap(settings, currentTool, toolNumber, options.tools);
+  const unloadSection = buildUnloadTool(settings, currentTool, toolNumber, options.tools, swap);
+  const loadSection = buildLoadTool(settings, toolNumber, tlsRoutine, hasUnload, currentTool, options.tools, swap);
 
   const preToolChangeCmd = settings.preToolChangeGcode?.trim() || '';
   const postToolChangeCmd = settings.postToolChangeGcode?.trim() || '';
@@ -846,6 +868,7 @@ function handleM6Command(commands, context, settings) {
     keepZero: zeroKeepPlan(context, currentTool).keep,
     currentOffsets: getToolOffsets(currentTool, context.tools),
     overrideControl: context.controller?.overrideControl,
+    swapPrompt: context.host?.manualSwapPrompt === true,
     tools: context.tools,
     returnTo: mpos && typeof mpos.x === 'number' && typeof mpos.y === 'number' ? { x: mpos.x, y: mpos.y } : null,
   });
